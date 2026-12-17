@@ -1,0 +1,103 @@
+mod util
+
+fn paint(color: bool, code: string, text: string) -> string is
+    if !color is return text end
+    return "\x1b[" + code + "m" + text + "\x1b[0m"
+end
+
+;; [label](url) -> label (url)
+fn links(s: string) -> string is
+    let n: int = str_split_count(s, "](")
+    if n <= 1 is return s end
+    let mut out: string = str_split_part(s, "](", 0)
+    let mut i: int = 1
+    while i < n is
+        let cur: string = str_split_part(s, "](", i)
+        let open: int = str_split_count(out, "[")
+        if open > 1 && str_split_count(cur, ")") > 1 is
+            let label: string = str_split_part(out, "[", open - 1)
+            let head: string = out[0..string_len(out) - string_len(label) - 1]
+            let url: string = str_split_part(cur, ")", 0)
+            out = head + label + " (" + url + ")" + util::drop(cur, string_len(url) + 1)
+        else is
+            out = out + "](" + cur
+        end
+        i += 1
+    end
+    return out
+end
+
+;; Styles the text between pairs of `delim`; an unpaired delimiter stays as typed.
+fn pairs(s: string, delim: string, code: string, color: bool) -> string is
+    let n: int = str_split_count(s, delim)
+    if n <= 1 is return s end
+    let mut out: string = ""
+    let mut i: int = 0
+    while i < n is
+        let part: string = str_split_part(s, delim, i)
+        if i % 2 == 0 is
+            out = out + part
+        elsif i == n - 1 is
+            out = out + delim + part
+        else is
+            out = out + paint(color, code, part)
+        end
+        i += 1
+    end
+    return out
+end
+
+fn inline(s: string, color: bool) -> string is
+    let n: int = str_split_count(s, "`")
+    if n <= 1 is return pairs(links(s), "**", "1", color) end
+    let mut out: string = ""
+    let mut i: int = 0
+    while i < n is
+        let part: string = str_split_part(s, "`", i)
+        if i % 2 == 0 is
+            out = out + pairs(links(part), "**", "1", color)
+        elsif i == n - 1 is
+            out = out + "`" + part
+        else is
+            out = out + paint(color, "36", part)
+        end
+        i += 1
+    end
+    return out
+end
+
+pub fn print_markdown(text: string, color: bool) is
+    ;; escape bytes from message files never reach the terminal
+    let clean: string = string_replace(string_replace(text, "\r", ""), "\x1b", "")
+    let lines: [string] = str_split(string_trim(clean), "\n")
+    let mut code: bool = false
+    let mut comment: bool = false
+    let mut i: int = 0
+    while i < array_len(lines) is
+        let line: string = lines[i]
+        let t: string = string_trim(line)
+        if comment || (!code && string_starts_with(t, "<!--")) is
+            comment = !string_ends_with(t, "-->")
+        elsif string_starts_with(t, "```") is
+            code = !code
+        elsif code is
+            write("    " + paint(color, "36", line))
+        elsif string_starts_with(t, "# ") is
+            write(paint(color, "1;35", "◆ " + util::drop(t, 2)))
+        elsif string_starts_with(t, "## ") is
+            write(paint(color, "1;33", util::drop(t, 3)))
+        elsif string_starts_with(t, "### ") is
+            write(paint(color, "1", util::drop(t, 4)))
+        elsif t == "---" || t == "***" is
+            write(paint(color, "2", "────────────────────────────────────────"))
+        elsif string_starts_with(t, "- ") || string_starts_with(t, "* ") is
+            write("  " + paint(color, "35", "•") + " " + inline(util::drop(t, 2), color))
+        elsif string_starts_with(t, "> ") is
+            write(paint(color, "2", "│ ") + inline(util::drop(t, 2), color))
+        else is
+            write(inline(line, color))
+        end
+        i += 1
+    end
+    write("")
+end
