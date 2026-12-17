@@ -1,0 +1,83 @@
+mod util
+
+use "std -> fs" from "fs"
+use "std -> env" from "env"
+
+pub fn system_file() -> string is return "/etc/legendaryos/motd/motd.conf" end
+
+pub fn user_file() -> string is
+    let dir: string = util::user_config_dir()
+    if dir == "" is return "" end
+    return dir + "/motd.conf"
+end
+
+fn lookup(path: string, key: string) -> string is
+    if path == "" || !fs::is_file(path) is return "" end
+    let lines: [string] = str_split(fs::read(path), "\n")
+    let mut found: string = ""
+    let mut i: int = 0
+    while i < array_len(lines) is
+        let line: string = string_trim(lines[i])
+        if !string_starts_with(line, "#") && str_split_count(line, "=") >= 2 is
+            if string_trim(str_split_part(line, "=", 0)) == key is
+                found = string_trim(str_split_part(line, "=", 1))
+            end
+        end
+        i += 1
+    end
+    return found
+end
+
+;; User setting wins over the system one.
+pub fn get(key: string, fallback: string) -> string is
+    let mine: string = lookup(user_file(), key)
+    if mine != "" is return mine end
+    let global: string = lookup(system_file(), key)
+    if global != "" is return global end
+    return fallback
+end
+
+;; Writes key=value to the user's file, keeping the other lines.
+pub fn set(key: string, value: string) -> bool is
+    let path: string = user_file()
+    if path == "" is return false end
+    fs::mkdir(util::user_config_dir())
+    let mut out: string = ""
+    if fs::is_file(path) is
+        let lines: [string] = str_split(fs::read(path), "\n")
+        let mut i: int = 0
+        while i < array_len(lines) is
+            let line: string = string_trim(lines[i])
+            let same: bool = str_split_count(line, "=") >= 2 && string_trim(str_split_part(line, "=", 0)) == key
+            if line != "" && !same is out = out + line + "\n" end
+            i += 1
+        end
+    end
+    return fs::write(path, out + key + "=" + value + "\n")
+end
+
+;; A language code is used as a directory name, so reject anything path-like.
+pub fn valid_lang(code: string) -> bool is
+    let n: int = string_len(code)
+    if n < 2 || n > 10 is return false end
+    return str_split_count(code, "/") <= 1 && str_split_count(code, ".") <= 1 && str_split_count(code, " ") <= 1
+end
+
+;; "pl_PL.UTF-8@euro" -> "pl_PL"
+fn strip_locale(value: string) -> string is
+    let no_enc: string = str_split_part(value, ".", 0)
+    return str_split_part(no_enc, "@", 0)
+end
+
+;; --lang > MOTD_LANG > config > LC_ALL > LC_MESSAGES > LANG > en
+pub fn language(forced: string) -> string is
+    let mut value: string = forced
+    if value == "" is value = env::get("MOTD_LANG") end
+    if value == "" is value = get("lang", "") end
+    if value == "" || value == "auto" is value = env::get("LC_ALL") end
+    if value == "" is value = env::get("LC_MESSAGES") end
+    if value == "" is value = env::get("LANG") end
+    let code: string = strip_locale(value)
+    if code == "C" || code == "POSIX" || !valid_lang(code) is return "en" end
+    return code
+end
