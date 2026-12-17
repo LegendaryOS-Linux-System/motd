@@ -1,0 +1,71 @@
+use "std -> env" from "env"
+use "std -> time" from "time"
+
+fn first_line(cmd: string) -> string is
+    return string_trim(str_split_part(shell(cmd), "\n", 0))
+end
+
+fn os_name() -> string is
+    let lines: [string] = str_split(shell("cat /etc/os-release 2>/dev/null"), "\n")
+    let mut i: int = 0
+    while i < array_len(lines) is
+        if string_starts_with(lines[i], "PRETTY_NAME=") is
+            return string_replace(str_split_part(lines[i], "=", 1), "\"", "")
+        end
+        i += 1
+    end
+    return "LegendaryOS"
+end
+
+fn uptime() -> string is
+    let secs: int = str_to_int(str_split_part(first_line("cat /proc/uptime 2>/dev/null"), ".", 0))
+    let days: int = secs / 86400
+    let hours: int = (secs % 86400) / 3600
+    let mins: int = (secs % 3600) / 60
+    let mut out: string = to_string(hours) + "h " + to_string(mins) + "m"
+    if days > 0 is out = to_string(days) + "d " + out end
+    return out
+end
+
+;; "MemTotal:   123 kB" -> MiB
+fn mem_field(lines: [string], name: string) -> int is
+    let mut i: int = 0
+    while i < array_len(lines) is
+        if string_starts_with(lines[i], name) is
+            let value: string = string_trim(str_split_part(lines[i], ":", 1))
+            return str_to_int(str_split_part(value, " ", 0)) / 1024
+        end
+        i += 1
+    end
+    return 0
+end
+
+fn memory() -> string is
+    let lines: [string] = str_split(shell("cat /proc/meminfo 2>/dev/null"), "\n")
+    let total: int = mem_field(lines, "MemTotal")
+    let used: int = total - mem_field(lines, "MemAvailable")
+    return to_string(used) + " / " + to_string(total) + " MiB"
+end
+
+;; Only the values that the text really uses are collected.
+fn put(text: string, key: string, value: string) -> string is
+    return string_replace(text, key, value)
+end
+
+fn uses(text: string, key: string) -> bool is
+    return str_split_count(text, key) > 1
+end
+
+pub fn expand(text: string) -> string is
+    let mut out: string = text
+    let now: int = time::now_unix()
+    if uses(out, "{{user}}") is out = put(out, "{{user}}", env::get("USER")) end
+    if uses(out, "{{host}}") is out = put(out, "{{host}}", first_line("cat /proc/sys/kernel/hostname 2>/dev/null")) end
+    if uses(out, "{{kernel}}") is out = put(out, "{{kernel}}", first_line("cat /proc/sys/kernel/osrelease 2>/dev/null")) end
+    if uses(out, "{{os}}") is out = put(out, "{{os}}", os_name()) end
+    if uses(out, "{{uptime}}") is out = put(out, "{{uptime}}", uptime()) end
+    if uses(out, "{{memory}}") is out = put(out, "{{memory}}", memory()) end
+    if uses(out, "{{date}}") is out = put(out, "{{date}}", time::format(now, "%Y-%m-%d")) end
+    if uses(out, "{{time}}") is out = put(out, "{{time}}", time::format(now, "%H:%M")) end
+    return out
+end
