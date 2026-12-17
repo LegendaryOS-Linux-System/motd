@@ -1,0 +1,72 @@
+use "std -> fs" from "fs"
+use "std -> env" from "env"
+
+extern static [c] is
+    fn dprintf(fd: int, fmt: string, s: string) -> int
+end
+
+pub fn warn(msg: string) is
+    dprintf(2, "motd: %s\n", msg)
+end
+
+;; String without its first n bytes (only used after ASCII prefixes).
+pub fn drop(s: string, n: int) -> string is
+    return s[n..string_len(s)]
+end
+
+pub fn sorted(items: [string]) -> [string] is
+    let mut out: [string] = []
+    let mut i: int = 0
+    while i < array_len(items) is
+        let item: string = items[i]
+        let mut next: [string] = []
+        let mut placed: bool = false
+        let mut j: int = 0
+        while j < array_len(out) is
+            if !placed && item < out[j] is
+                next.push(item)
+                placed = true
+            end
+            next.push(out[j])
+            j += 1
+        end
+        if !placed is next.push(item) end
+        out = next
+        i += 1
+    end
+    return out
+end
+
+;; Full paths of the *.md files in a directory, in name order.
+pub fn md_files(dir: string) -> [string] is
+    let mut out: [string] = []
+    if !fs::is_dir(dir) is return out end
+    let names: [string] = sorted(fs::list_dir(dir))
+    let mut i: int = 0
+    while i < array_len(names) is
+        let name: string = names[i]
+        if string_ends_with(name, ".md") && !string_starts_with(name, ".") is
+            ;; list_dir may return bare names or full paths
+            if string_starts_with(name, "/") is
+                out.push(name)
+            else is
+                out.push(dir + "/" + name)
+            end
+        end
+        i += 1
+    end
+    return out
+end
+
+pub fn base_name(path: string) -> string is
+    let n: int = str_split_count(path, "/")
+    return str_split_part(path, "/", n - 1)
+end
+
+pub fn user_config_dir() -> string is
+    let xdg: string = env::get("XDG_CONFIG_HOME")
+    if xdg != "" is return xdg + "/motd" end
+    let home: string = env::get("HOME")
+    if home == "" is return "" end
+    return home + "/.config/motd"
+end
