@@ -1,0 +1,67 @@
+mod util
+
+use "std -> fs" from "fs"
+use "std -> env" from "env"
+
+;; Highest priority first.
+pub fn roots(forced: string) -> [string] is
+    let mut out: [string] = []
+    if forced != "" is
+        out.push(forced)
+        return out
+    end
+    let from_env: string = env::get("MOTD_DIR")
+    if from_env != "" is out.push(from_env) end
+    let user: string = util::user_config_dir()
+    if user != "" is out.push(user + "/messages") end
+    out.push("/etc/legendaryos/motd/messages")
+    out.push("/usr/share/motd/messages")
+    return out
+end
+
+;; First root that has `rel` for this language; "" when none does.
+fn find_exact(dirs: [string], lang: string, rel: string) -> string is
+    let mut i: int = 0
+    while i < array_len(dirs) is
+        let path: string = dirs[i] + "/" + lang + "/" + rel
+        if fs::exists(path) is return path end
+        i += 1
+    end
+    return ""
+end
+
+;; "pt_BR" -> pt_BR, then pt, then en
+pub fn find(dirs: [string], lang: string, rel: string) -> string is
+    let mut path: string = find_exact(dirs, lang, rel)
+    if path != "" is return path end
+    let short: string = str_split_part(lang, "_", 0)
+    path = find_exact(dirs, short, rel)
+    if path != "" is return path end
+    return find_exact(dirs, "en", rel)
+end
+
+pub fn languages(dirs: [string]) -> [string] is
+    let mut out: [string] = []
+    let mut i: int = 0
+    while i < array_len(dirs) is
+        if fs::is_dir(dirs[i]) is
+            let names: [string] = fs::list_dir(dirs[i])
+            let mut j: int = 0
+            while j < array_len(names) is
+                let name: string = util::base_name(names[j])
+                if fs::is_dir(dirs[i] + "/" + name) && !string_starts_with(name, ".") is
+                    let mut seen: bool = false
+                    let mut k: int = 0
+                    while k < array_len(out) is
+                        if out[k] == name is seen = true end
+                        k += 1
+                    end
+                    if !seen is out.push(name) end
+                end
+                j += 1
+            end
+        end
+        i += 1
+    end
+    return util::sorted(out)
+end
