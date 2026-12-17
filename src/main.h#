@@ -1,1 +1,220 @@
+mod util
+mod config
+mod content
+mod info
+mod md
 
+use "std -> fs" from "fs"
+use "std -> env" from "env"
+use "std -> time" from "time"
+
+extern static [c] is
+    fn isatty(fd: int) -> int
+end
+
+fn version() -> string is return "1.0.0" end
+
+fn help() is
+    write("motd " + version() + " — message of the day for LegendaryOS")
+    write("")
+    write("Usage: motd [command] [options]")
+    write("")
+    write("Commands:")
+    write("  show             show the message (default)")
+    write("  list             list the message files in use")
+    write("  langs            list available languages")
+    write("  set-lang <code>  save your language (pl, en, ... or auto)")
+    write("  enable|disable   show or hide the message at login")
+    write("  help             this help")
+    write("")
+    write("Options:")
+    write("  -l, --lang <code>  language for this run")
+    write("  -d, --dir <path>   read messages only from this directory")
+    write("      --all          show every tip")
+    write("      --random       show a random tip")
+    write("      --no-color     plain text")
+    write("      --color        force colors")
+    write("      --login        honour 'disable' and ~/.hushlogin (login hook)")
+    write("  -V, --version      version")
+end
+
+fn print_file(path: string, color: bool) is
+    md::print_markdown(info::expand(fs::read(path)), color)
+end
+
+fn show(dirs: [string], lang: string, tips: string, color: bool) -> int is
+    let mut shown: int = 0
+
+    let welcome: string = content::find(dirs, lang, "welcome.md")
+    if welcome != "" is
+        print_file(welcome, color)
+        shown += 1
+    end
+
+    let news: [string] = util::md_files(content::find(dirs, lang, "news"))
+    let mut i: int = 0
+    while i < array_len(news) is
+        print_file(news[i], color)
+        shown += 1
+        i += 1
+    end
+
+    let list: [string] = util::md_files(content::find(dirs, lang, "tips"))
+    let n: int = array_len(list)
+    if n > 0 && tips != "off" is
+        if tips == "all" is
+            let mut j: int = 0
+            while j < n is
+                print_file(list[j], color)
+                j += 1
+            end
+        else is
+            let now: int = time::now_unix()
+            let mut pick: int = (now / 86400) % n       ;; "daily"
+            if tips == "random" is pick = time::now_ms() % n end
+            print_file(list[pick], color)
+        end
+        shown += 1
+    end
+
+    if shown == 0 is
+        md::print_markdown(info::expand("# LegendaryOS\n{{user}}@{{host}} · {{kernel}}"), color)
+        util::warn("no message files found (see: motd list)")
+        return 1
+    end
+    return 0
+end
+
+fn list_files(dirs: [string], lang: string) -> int is
+    write("language: " + lang)
+    let welcome: string = content::find(dirs, lang, "welcome.md")
+    if welcome != "" is write(welcome) end
+    let mut kinds: [string] = ["news", "tips"]
+    let mut k: int = 0
+    while k < array_len(kinds) is
+        let files: [string] = util::md_files(content::find(dirs, lang, kinds[k]))
+        let mut i: int = 0
+        while i < array_len(files) is
+            write(files[i])
+            i += 1
+        end
+        k += 1
+    end
+    return 0
+end
+
+fn save(key: string, value: string) -> int is
+    if config::set(key, value) is
+        write("saved " + key + "=" + value + " in " + config::user_file())
+        return 0
+    end
+    util::warn("cannot write the user configuration")
+    return 1
+end
+
+fn main() is
+    let args: [string] = env::args()
+    let argc: int = array_len(args)
+    let mut cmd: string = ""
+    let mut value: string = ""
+    let mut lang_opt: string = ""
+    let mut dir_opt: string = ""
+    let mut tips_opt: string = ""
+    let mut color_opt: string = ""
+    let mut login: bool = false
+    let mut bad: string = ""
+
+    let mut i: int = 1
+    while i < argc is
+        let a: string = args[i]
+        if a == "-h" || a == "--help" is
+            cmd = "help"
+        elsif a == "-V" || a == "--version" is
+            cmd = "version"
+        elsif a == "-l" || a == "--lang" || a == "-d" || a == "--dir" is
+            if i + 1 >= argc is
+                bad = "missing value for " + a
+            else is
+                i += 1
+                if a == "-l" || a == "--lang" is
+                    lang_opt = args[i]
+                else is
+                    dir_opt = args[i]
+                end
+            end
+        elsif a == "--all" is
+            tips_opt = "all"
+        elsif a == "--random" is
+            tips_opt = "random"
+        elsif a == "--no-color" is
+            color_opt = "never"
+        elsif a == "--color" is
+            color_opt = "always"
+        elsif a == "--login" is
+            login = true
+        elsif string_starts_with(a, "-") is
+            bad = "unknown option " + a
+        elsif cmd == "" is
+            cmd = a
+        elsif value == "" is
+            value = a
+        else is
+            bad = "unexpected argument " + a
+        end
+        i += 1
+    end
+
+    if bad != "" is
+        util::warn(bad + " (see: motd --help)")
+        exit(2)
+    end
+    if lang_opt != "" && !config::valid_lang(lang_opt) is
+        util::warn("invalid language code")
+        exit(2)
+    end
+
+    let dirs: [string] = content::roots(dir_opt)
+    let lang: string = config::language(lang_opt)
+    let mut color: bool = isatty(1) == 1 && env::get("NO_COLOR") == "" && config::get("color", "auto") != "never"
+    if color_opt == "never" is color = false end
+    if color_opt == "always" is color = true end
+    let mut tips: string = tips_opt
+    if tips == "" is tips = config::get("tips", "daily") end
+
+    let mut rc: int = 0
+    if cmd == "" || cmd == "show" is
+        let hush: bool = fs::exists(env::get("HOME") + "/.hushlogin")
+        if !login || (config::get("enabled", "true") != "false" && !hush) is
+            rc = show(dirs, lang, tips, color)
+        end
+    elsif cmd == "list" is
+        rc = list_files(dirs, lang)
+    elsif cmd == "langs" is
+        let langs: [string] = content::languages(dirs)
+        let mut j: int = 0
+        while j < array_len(langs) is
+            write(langs[j])
+            j += 1
+        end
+    elsif cmd == "set-lang" is
+        if value == "auto" || config::valid_lang(value) is
+            rc = save("lang", value)
+        else is
+            util::warn("usage: motd set-lang <code|auto>")
+            rc = 2
+        end
+    elsif cmd == "enable" is
+        rc = save("enabled", "true")
+    elsif cmd == "disable" is
+        rc = save("enabled", "false")
+    elsif cmd == "version" is
+        write("motd " + version())
+    elsif cmd == "help" is
+        help()
+    else is
+        util::warn("unknown command '" + cmd + "' (see: motd --help)")
+        rc = 2
+    end
+
+    if rc != 0 is exit(rc) end
+end
